@@ -1647,28 +1647,9 @@ class _ChatScreenState extends State<ChatScreen> {
     final me = _me;
     try {
       final players = [me, other];
-      final full = kind == 'rps'
-          ? rpsStart(players)
-          : kind == 'memory'
-              ? memoryStart(players, DateTime.now().millisecondsSinceEpoch)
-              : kind == 'xo'
-                  ? tttStart(players)
-                  : kind == 'word'
-                      ? wordStart(players, DateTime.now().millisecondsSinceEpoch)
-                      : kind == 'wyr'
-                          ? wyrStart(players)
-                          : kind == 'trivia'
-                              ? triviaStart(players)
-                              : kind == 'draw'
-                                  ? drawStart(players, DateTime.now().millisecondsSinceEpoch)
-                                  : kind == 'forbidden'
-                                      ? forbiddenStart(players, DateTime.now().millisecondsSinceEpoch)
-                                      : <String, dynamic>{'players': players};
-      // The answer to a guessing game never goes into the row both players
-      // stream; it goes to the private table only the setter can read.
-      final secret = gameSecretOf(full);
-      final game = await api.createGame(widget.conversationId, kind, publicGameState(full));
-      if (secret.isNotEmpty) await api.setGameSecret(game['id'] as String, secret);
+      // The server builds the opening state, picks the content and keeps the
+      // answer; the players only ever send moves.
+      final game = await api.createGame(widget.conversationId, kind, players: players);
       await api.sendGame(widget.conversationId, game['id'] as String);
     } catch (_) {
       if (mounted) _snack(strings('uploadFailed'));
@@ -2172,7 +2153,7 @@ class _GameCardState extends State<GameCard> {
     }
     if (state.containsKey('deck')) return strings('memoryMatch');
     if (state.containsKey('board')) return strings('ticTacToe');
-    if (state.containsKey('word')) return strings('wordGuess');
+    if (_game?['kind'] == 'word' || state.containsKey('word')) return strings('wordGuess');
     if (state.containsKey('votes')) return strings('wouldYouRather');
     if (state.containsKey('cells')) return strings('drawGuess');
     if (state.containsKey('clues')) return strings('forbiddenWord');
@@ -2211,12 +2192,9 @@ class _GameCardState extends State<GameCard> {
     if (g == null || _busy) return;
     final api = AppScope.of(context).api;
     final strings = AppScope.of(context).strings;
-    final state = Map<String, dynamic>.from(g['state'] as Map);
-    final next = <String, dynamic>{...state, 'over': true, 'abandoned': true};
     setState(() => _busy = true);
     try {
-      await api.addGameMove(widget.gameId, {'end': widget.me});
-      await api.saveGame(widget.gameId, next, status: 'abandoned');
+      final next = await api.gameMove(widget.gameId, {'a': 'end'});
       if (mounted) setState(() => _game = {...g, 'state': next, 'status': 'abandoned'});
     } catch (_) {
       if (mounted) {
@@ -2234,10 +2212,7 @@ class _GameCardState extends State<GameCard> {
     final strings = AppScope.of(context).strings;
     setState(() => _busy = true);
     try {
-      final state = Map<String, dynamic>.from(g['state'] as Map);
-      final next = rpsApply(state, widget.me, choice);
-      await api.addGameMove(widget.gameId, {'pick': choice});
-      await api.saveGame(widget.gameId, next, status: next['winner'] != null ? 'finished' : null);
+      final next = await api.gameMove(widget.gameId, {'a': 'pick', 'choice': choice});
       if (mounted) setState(() => _game = {...g, 'state': next});
     } catch (_) {
       if (mounted) {
@@ -2252,12 +2227,9 @@ class _GameCardState extends State<GameCard> {
     final g = _game;
     if (g == null || _busy) return;
     final api = AppScope.of(context).api;
-    final state = Map<String, dynamic>.from(g['state'] as Map);
-    final next = forbiddenClue(state, widget.me, clue);
-    if (identical(next, state)) return;
-    setState(() => _game = {...g, 'state': next});
     try {
-      await api.saveGame(widget.gameId, next, status: null);
+      final next = await api.gameMove(widget.gameId, {'a': 'clue', 'choice': clue});
+      if (mounted) setState(() => _game = {...g, 'state': next});
     } catch (_) {
       if (mounted) setState(() => _game = g);
     }
@@ -2270,8 +2242,7 @@ class _GameCardState extends State<GameCard> {
     final strings = AppScope.of(context).strings;
     setState(() => _busy = true);
     try {
-      await api.addGameMove(widget.gameId, {'choice': choice});
-      final next = await api.gameGuess(widget.gameId, choice);
+      final next = await api.gameMove(widget.gameId, {'a': 'guess', 'choice': choice});
       if (mounted) setState(() => _game = {...g, 'state': next, 'status': 'finished'});
     } catch (_) {
       if (mounted) {
@@ -2394,12 +2365,9 @@ class _GameCardState extends State<GameCard> {
     final g = _game;
     if (g == null || _busy) return;
     final api = AppScope.of(context).api;
-    final state = Map<String, dynamic>.from(g['state'] as Map);
-    final next = drawPaint(state, widget.me, index, colour);
-    if (identical(next, state)) return;
-    setState(() => _game = {...g, 'state': next});
     try {
-      await api.saveGame(widget.gameId, next, status: null);
+      final next = await api.gameMove(widget.gameId, {'a': 'paint', 'index': index, 'colour': colour});
+      if (mounted) setState(() => _game = {...g, 'state': next});
     } catch (_) {
       if (mounted) setState(() => _game = g);
     }
@@ -2412,8 +2380,7 @@ class _GameCardState extends State<GameCard> {
     final strings = AppScope.of(context).strings;
     setState(() => _busy = true);
     try {
-      await api.addGameMove(widget.gameId, {'choice': choice});
-      final next = await api.gameGuess(widget.gameId, choice);
+      final next = await api.gameMove(widget.gameId, {'a': 'guess', 'choice': choice});
       if (mounted) setState(() => _game = {...g, 'state': next, 'status': 'finished'});
     } catch (_) {
       if (mounted) {
@@ -2548,13 +2515,9 @@ class _GameCardState extends State<GameCard> {
     if (g == null || _busy) return;
     final api = AppScope.of(context).api;
     final strings = AppScope.of(context).strings;
-    final state = Map<String, dynamic>.from(g['state'] as Map);
-    final next = triviaAnswer(state, widget.me, choice);
-    if (identical(next, state)) return;
     setState(() => _busy = true);
     try {
-      await api.addGameMove(widget.gameId, {'choice': choice});
-      await api.saveGame(widget.gameId, next, status: next['over'] == true ? 'finished' : null);
+      final next = await api.gameMove(widget.gameId, {'a': 'answer', 'choice': choice});
       if (mounted) setState(() => _game = {...g, 'state': next});
     } catch (_) {
       if (mounted) {
@@ -2602,12 +2565,15 @@ class _GameCardState extends State<GameCard> {
           ],
         ),
         const SizedBox(height: 8),
-        Row(
-          children: [
-            Expanded(child: Text(widget.names[widget.me] ?? '', style: TextStyle(fontSize: 12, color: ink.withValues(alpha: 0.75)))),
-            Text('$myScore : $theirScore', textDirection: TextDirection.ltr, style: TextStyle(fontWeight: FontWeight.w800, color: accent)),
-            Expanded(child: Text(theirName, textAlign: TextAlign.end, style: TextStyle(fontSize: 12, color: ink.withValues(alpha: 0.75)))),
-          ],
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: Row(
+            children: [
+              Expanded(child: Text(widget.names[widget.me] ?? '', style: TextStyle(fontSize: 12, color: ink.withValues(alpha: 0.75)))),
+              Text('$myScore : $theirScore', textDirection: TextDirection.ltr, style: TextStyle(fontWeight: FontWeight.w800, color: accent)),
+              Expanded(child: Text(theirName, textAlign: TextAlign.end, style: TextStyle(fontSize: 12, color: ink.withValues(alpha: 0.75)))),
+            ],
+          ),
         ),
         const SizedBox(height: 10),
         Text(q.q, style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14, color: ink)),
@@ -2649,13 +2615,9 @@ class _GameCardState extends State<GameCard> {
     if (g == null || _busy) return;
     final api = AppScope.of(context).api;
     final strings = AppScope.of(context).strings;
-    final state = Map<String, dynamic>.from(g['state'] as Map);
-    final next = wyrVote(state, widget.me, choice);
-    if (identical(next, state)) return;
     setState(() => _busy = true);
     try {
-      await api.addGameMove(widget.gameId, {'vote': choice});
-      await api.saveGame(widget.gameId, next, status: next['over'] == true ? 'finished' : null);
+      final next = await api.gameMove(widget.gameId, {'a': 'vote', 'choice': choice});
       if (mounted) setState(() => _game = {...g, 'state': next});
     } catch (_) {
       if (mounted) {
@@ -2721,12 +2683,15 @@ class _GameCardState extends State<GameCard> {
           ],
         ),
         const SizedBox(height: 8),
-        Row(
-          children: [
-            Expanded(child: Text(widget.names[widget.me] ?? '', style: TextStyle(fontSize: 12, color: ink.withValues(alpha: 0.75)))),
-            Text('$myScore : $theirScore', textDirection: TextDirection.ltr, style: TextStyle(fontWeight: FontWeight.w800, color: accent)),
-            Expanded(child: Text(theirName, textAlign: TextAlign.end, style: TextStyle(fontSize: 12, color: ink.withValues(alpha: 0.75)))),
-          ],
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: Row(
+            children: [
+              Expanded(child: Text(widget.names[widget.me] ?? '', style: TextStyle(fontSize: 12, color: ink.withValues(alpha: 0.75)))),
+              Text('$myScore : $theirScore', textDirection: TextDirection.ltr, style: TextStyle(fontWeight: FontWeight.w800, color: accent)),
+              Expanded(child: Text(theirName, textAlign: TextAlign.end, style: TextStyle(fontSize: 12, color: ink.withValues(alpha: 0.75)))),
+            ],
+          ),
         ),
         const SizedBox(height: 10),
         Row(children: [option(q[0]), option(q[1])]),
@@ -2750,8 +2715,7 @@ class _GameCardState extends State<GameCard> {
     final strings = AppScope.of(context).strings;
     setState(() => _busy = true);
     try {
-      await api.addGameMove(widget.gameId, {'letter': letter});
-      final next = await api.gameGuess(widget.gameId, letter);
+      final next = await api.gameMove(widget.gameId, {'a': 'letter', 'choice': letter});
       if (mounted) setState(() => _game = {...g, 'state': next, 'status': next['over'] == true ? 'finished' : null});
     } catch (_) {
       if (mounted) {
@@ -2861,13 +2825,9 @@ class _GameCardState extends State<GameCard> {
     if (g == null || _busy) return;
     final api = AppScope.of(context).api;
     final strings = AppScope.of(context).strings;
-    final state = Map<String, dynamic>.from(g['state'] as Map);
-    final next = tttPlay(state, widget.me, index);
-    if (identical(next, state)) return;
     setState(() => _busy = true);
     try {
-      await api.addGameMove(widget.gameId, {'index': index});
-      await api.saveGame(widget.gameId, next, status: next['over'] == true ? 'finished' : null);
+      final next = await api.gameMove(widget.gameId, {'a': 'play', 'index': index});
       if (mounted) setState(() => _game = {...g, 'state': next});
     } catch (_) {
       if (mounted) {
@@ -2975,18 +2935,13 @@ class _GameCardState extends State<GameCard> {
     if (g == null || _busy) return;
     final api = AppScope.of(context).api;
     final strings = AppScope.of(context).strings;
-    final state = Map<String, dynamic>.from(g['state'] as Map);
-    final next = memoryFlip(state, widget.me, index);
-    if (identical(next, state)) return;
     setState(() => _busy = true);
     try {
-      await api.addGameMove(widget.gameId, {'index': index});
-      await api.saveGame(widget.gameId, next, status: next['over'] == true ? 'finished' : null);
+      final next = await api.gameMove(widget.gameId, {'a': 'flip', 'index': index});
       if (mounted) setState(() => _game = {...g, 'state': next});
       if (next['missPending'] == true) {
         await Future<void>.delayed(const Duration(milliseconds: 950));
-        final settled = memorySettle(next);
-        await api.saveGame(widget.gameId, settled, status: null);
+        final settled = await api.gameMove(widget.gameId, {'a': 'settle'});
         if (mounted) setState(() => _game = {...g, 'state': settled});
       }
     } catch (_) {
@@ -3035,12 +2990,15 @@ class _GameCardState extends State<GameCard> {
           ],
         ),
         const SizedBox(height: 8),
-        Row(
-          children: [
-            Expanded(child: Text(myName, style: TextStyle(fontSize: 12, color: ink.withValues(alpha: 0.75)))),
-            Text('$myScore : $theirScore', textDirection: TextDirection.ltr, style: TextStyle(fontWeight: FontWeight.w800, color: accent)),
-            Expanded(child: Text(theirName, textAlign: TextAlign.end, style: TextStyle(fontSize: 12, color: ink.withValues(alpha: 0.75)))),
-          ],
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: Row(
+            children: [
+              Expanded(child: Text(myName, style: TextStyle(fontSize: 12, color: ink.withValues(alpha: 0.75)))),
+              Text('$myScore : $theirScore', textDirection: TextDirection.ltr, style: TextStyle(fontWeight: FontWeight.w800, color: accent)),
+              Expanded(child: Text(theirName, textAlign: TextAlign.end, style: TextStyle(fontSize: 12, color: ink.withValues(alpha: 0.75)))),
+            ],
+          ),
         ),
         const SizedBox(height: 10),
         GridView.count(
@@ -3134,7 +3092,7 @@ class _GameCardState extends State<GameCard> {
     if (state.containsKey('board')) {
       return _xoView(context, state, ink, accent, strings);
     }
-    if (state.containsKey('word')) {
+    if (_game?['kind'] == 'word' || state.containsKey('word')) {
       return _wordView(context, state, ink, accent, strings);
     }
     if (state.containsKey('votes')) {
@@ -3192,16 +3150,19 @@ class _GameCardState extends State<GameCard> {
           ],
         ),
         const SizedBox(height: 8),
-        Row(
-          children: [
-            Expanded(child: Text(myName, style: TextStyle(fontSize: 12, color: ink.withValues(alpha: 0.75)))),
-            Text(
-              '$myScore : $theirScore',
-              textDirection: TextDirection.ltr,
-              style: TextStyle(fontWeight: FontWeight.w800, color: accent),
-            ),
-            Expanded(child: Text(theirName, textAlign: TextAlign.end, style: TextStyle(fontSize: 12, color: ink.withValues(alpha: 0.75)))),
-          ],
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: Row(
+            children: [
+              Expanded(child: Text(myName, style: TextStyle(fontSize: 12, color: ink.withValues(alpha: 0.75)))),
+              Text(
+                '$myScore : $theirScore',
+                textDirection: TextDirection.ltr,
+                style: TextStyle(fontWeight: FontWeight.w800, color: accent),
+              ),
+              Expanded(child: Text(theirName, textAlign: TextAlign.end, style: TextStyle(fontSize: 12, color: ink.withValues(alpha: 0.75)))),
+            ],
+          ),
         ),
         const SizedBox(height: 10),
         status,

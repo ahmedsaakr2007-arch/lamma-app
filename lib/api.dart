@@ -372,16 +372,14 @@ class LammaApi {
 
   // ---------- games ----------
 
-  /// Starts a game row. The whole game state lives in one jsonb column so both
-  /// players read the same object and realtime keeps them in step.
-  Future<Map<String, dynamic>> createGame(String conversationId, String kind, Map<String, dynamic> state) async {
-    final row = await _db.from('games').insert({
-      'conversation_id': conversationId,
-      'kind': kind,
-      'state': state,
-      'created_by': userId,
-    }).select().single();
-    return Map<String, dynamic>.from(row);
+  /// Starts a game on the server. The server builds the opening state, picks
+  /// the content and keeps the answer; the players only ever send moves.
+  Future<Map<String, dynamic>> createGame(String conversationId, String kind, {List<String>? players}) async {
+    final params = <String, dynamic>{'p_conversation': conversationId, 'p_kind': kind};
+    if (players != null) params['p_players'] = players;
+    final res = await _db.rpc('game_start', params: params);
+    final row = res is List ? res.first : res;
+    return Map<String, dynamic>.from(row as Map);
   }
 
   /// One-shot read of a game row. The realtime stream takes a moment to send
@@ -398,18 +396,11 @@ class LammaApi {
       .eq('id', gameId)
       .map((rows) => rows.isEmpty ? null : Map<String, dynamic>.from(rows.first));
 
-  Future<void> saveGame(String gameId, Map<String, dynamic> state, {String? turnUser, bool clearTurn = false, String? status}) async {
-    final patch = <String, dynamic>{
-      'state': state,
-      'updated_at': DateTime.now().toUtc().toIso8601String(),
-    };
-    if (clearTurn) {
-      patch['turn_user'] = null;
-    } else if (turnUser != null) {
-      patch['turn_user'] = turnUser;
-    }
-    if (status != null) patch['status'] = status;
-    await _db.from('games').update(patch).eq('id', gameId);
+  /// Sends one move. The server checks whose turn it is, applies the rules and
+  /// returns the new state; nothing the client sends is trusted as state.
+  Future<Map<String, dynamic>> gameMove(String gameId, Map<String, dynamic> action) async {
+    final res = await _db.rpc('game_move', params: {'p_game': gameId, 'p_action': action});
+    return Map<String, dynamic>.from(res as Map);
   }
 
   Future<void> addGameMove(String gameId, Map<String, dynamic> payload) async {
@@ -422,10 +413,6 @@ class LammaApi {
     final rows = await _db.from('game_secrets').select().eq('game_id', gameId).limit(1);
     if (rows.isEmpty) return null;
     return Map<String, dynamic>.from((rows.first['payload'] as Map?) ?? const {});
-  }
-
-  Future<void> setGameSecret(String gameId, Map<String, dynamic> payload) async {
-    await _db.from('game_secrets').upsert({'game_id': gameId, 'owner': userId, 'payload': payload});
   }
 
   /// A guess is checked on the server, because the answer never reaches the
