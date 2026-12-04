@@ -193,6 +193,16 @@ class LammaApi {
     });
   }
 
+  Future<void> createProfileIfMissing(String name, String phone) async {
+    final id = userId;
+    if (id == null) return;
+    await _db.from('profiles').upsert({
+      'id': id,
+      'phone_e164': normalisePhone(phone),
+      'display_name': name.trim(),
+    });
+  }
+
   Future<void> signIn({required String phone, required String password}) async {
     await _db.auth.signInWithPassword(email: emailForPhone(normalisePhone(phone)), password: password);
   }
@@ -238,9 +248,9 @@ class LammaApi {
 
   Future<List<Chat>> loadChats() async {
     final me = userId;
-    if (me == null) return const [];
+    if (me == null) return <Chat>[];
     final memberRows = await _db.from('conversation_members').select().eq('user_id', me);
-    if (memberRows.isEmpty) return const [];
+    if (memberRows.isEmpty) return <Chat>[];
     final ids = memberRows.map((r) => r['conversation_id'] as String).toList();
 
     final both = await Future.wait([

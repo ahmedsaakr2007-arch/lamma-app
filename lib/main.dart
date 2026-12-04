@@ -43,9 +43,13 @@ class AppState extends ChangeNotifier {
   Strings get strings => Strings(arabic);
 
   Future<void> boot() async {
-    if (api.userId != null) {
-      me = await api.myProfile();
-      if (me != null) await api.touchLastSeen();
+    try {
+      if (api.userId != null) {
+        me = await api.myProfile();
+        if (me != null) await api.touchLastSeen();
+      }
+    } catch (_) {
+      me = null;
     }
     ready = true;
     notifyListeners();
@@ -199,7 +203,7 @@ class _AuthScreenState extends State<AuthScreen> {
       if (state.me == null && state.api.userId != null) {
         // Signed in but the profile row is missing (for example a half finished
         // signup): create it now so the account is usable.
-        await state.api.updateProfile(name: _name.text.trim().isEmpty ? _phone.text : _name.text.trim());
+        await state.api.createProfileIfMissing(_name.text.trim().isEmpty ? _phone.text : _name.text.trim(), _phone.text);
         await state.refreshProfile();
       }
       FocusManager.instance.primaryFocus?.unfocus();
@@ -315,6 +319,7 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   List<Chat> _chats = const [];
   bool _loading = true;
+  bool _loadFailed = false;
   bool _autoOpened = false;
   bool _showArchived = false;
   Timer? _refresh;
@@ -359,6 +364,14 @@ class _HomeScreenState extends State<HomeScreen> {
     _loadingNow = true;
     try {
       await _loadOnce();
+      if (mounted && _loadFailed) setState(() => _loadFailed = false);
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _loadFailed = true;
+        });
+      }
     } finally {
       _loadingNow = false;
     }
@@ -367,8 +380,11 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _loadOnce() async {
     final state = AppScope.of(context);
     final me = state.api.userId;
-    if (me == null) return;
-    final chats = await state.api.loadChats();
+    if (me == null) {
+      await state.signOut();
+      return;
+    }
+    final chats = List<Chat>.of(await state.api.loadChats());
     await Future.wait(chats.map((c) => state.api.hydrateChat(c, me)));
     chats.sort((a, b) {
       final pin = (b.mine?.pinned ?? false ? 1 : 0) - (a.mine?.pinned ?? false ? 1 : 0);
@@ -561,6 +577,17 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
+          : _loadFailed && _chats.isEmpty
+          ? Center(
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                Text(strings('loadFailed')),
+                const SizedBox(height: 12),
+                FilledButton(onPressed: () {
+                  setState(() => _loading = true);
+                  _load();
+                }, child: Text(strings('retry'))),
+              ]),
+            )
           : RefreshIndicator(
               onRefresh: _load,
               child: visible.isEmpty
