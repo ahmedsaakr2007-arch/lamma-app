@@ -585,8 +585,8 @@ drop policy if exists games_insert on public.games;
 drop policy if exists game_secrets_owner on public.game_secrets;
 revoke insert, update, delete on public.game_secrets from authenticated, anon;
 
-revoke all on function public.game_start(uuid, text, uuid[]) from anon;
-revoke all on function public.game_move(uuid, jsonb) from anon;
+revoke all on function public.game_start(uuid, text, uuid[]) from public, anon;
+revoke all on function public.game_move(uuid, jsonb) from public, anon;
 grant execute on function public.game_start(uuid, text, uuid[]) to authenticated;
 grant execute on function public.game_move(uuid, jsonb) to authenticated;
 grant execute on function public.game_guess(uuid, jsonb) to authenticated;

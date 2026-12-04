@@ -1,13 +1,13 @@
-# Games: server-side state transitions (design, not applied yet)
+# Games: server-side state transitions (applied)
 
 Why: today `games_update` lets any player of a conversation rewrite the whole
 `state` jsonb (scores, winner, board). A cheater can set himself the winner.
 The fix moves every state transition into Postgres functions and removes the
 client's write access to `games.state`.
 
-## Target API (all SECURITY DEFINER, `search_path = public`, revoke from anon)
+## Target API (all SECURITY DEFINER, `search_path = public`, execute granted to authenticated only; revoked from public and anon)
 
-- `game_start(p_conversation uuid, p_kind text) returns games`
+- `game_start(p_conversation uuid, p_kind text, p_players uuid[] default null) returns games`
   Builds the initial state server-side, picks the content (word, trivia set,
   draw set, forbidden set, wyr order) and stores the secret part in
   `game_secrets` for the caller only. Requires `is_member(conversation)`.
