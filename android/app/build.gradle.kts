@@ -29,11 +29,33 @@ android {
         versionName = flutter.versionName
     }
 
+    // Fixed release signing key. Provided by CI (secrets) via env vars; if missing,
+    // fall back to debug signing so local builds still work.
+    val releaseKeystorePath = System.getenv("LAMMA_KEYSTORE_PATH")
+    val hasReleaseKey = !releaseKeystorePath.isNullOrBlank() &&
+        file(releaseKeystorePath).exists() &&
+        !System.getenv("LAMMA_KEYSTORE_PASSWORD").isNullOrBlank() &&
+        !System.getenv("LAMMA_KEY_ALIAS").isNullOrBlank() &&
+        !System.getenv("LAMMA_KEY_PASSWORD").isNullOrBlank()
+
+    signingConfigs {
+        if (hasReleaseKey) {
+            create("release") {
+                storeFile = file(releaseKeystorePath!!)
+                storePassword = System.getenv("LAMMA_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("LAMMA_KEY_ALIAS")
+                keyPassword = System.getenv("LAMMA_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (hasReleaseKey) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
     }
 }

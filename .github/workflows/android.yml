@@ -18,6 +18,19 @@ jobs:
         with:
           channel: stable
           cache: true
+      - name: Prepare release keystore (skipped if secrets are missing)
+        env:
+          KS_B64: ${{ secrets.LAMMA_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KS_B64" ]; then
+            echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/lamma-release.jks"
+            echo "LAMMA_KEYSTORE_PATH=$RUNNER_TEMP/lamma-release.jks" >> "$GITHUB_ENV"
+            echo "LAMMA_KEYSTORE_PASSWORD=${{ secrets.LAMMA_KEYSTORE_PASSWORD }}" >> "$GITHUB_ENV"
+            echo "LAMMA_KEY_ALIAS=${{ secrets.LAMMA_KEY_ALIAS }}" >> "$GITHUB_ENV"
+            echo "LAMMA_KEY_PASSWORD=${{ secrets.LAMMA_KEY_PASSWORD }}" >> "$GITHUB_ENV"
+          else
+            echo "No keystore secret; falling back to debug signing"
+          fi
       - run: flutter pub get
       - run: flutter analyze --no-fatal-infos
       - run: flutter test
